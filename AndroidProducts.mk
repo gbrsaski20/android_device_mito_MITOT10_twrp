@@ -1,5 +1,4 @@
-# WARNING: UNTESTED WORK IN PROGRESS
-
+# TWRP 3.4 on the android-9.0 branch
 PRODUCT_MAKEFILES := \
     $(LOCAL_DIR)/twrp_MITOT10.mk
 
