@@ -59,6 +59,11 @@ jobs:
           mkdir -p ~/twrp/device/mito
           rsync -a --exclude .git --exclude .github tree/ ~/twrp/device/mito/$DEVICE/
           test -s ~/twrp/device/mito/$DEVICE/prebuilt/kernel
+          # CI copy only: let the build finish an oversize image so the real size, the biggest
+          # files and the brotli check get reported. The 6 MiB limit is enforced afterwards by
+          # mtk_repack.py (--limit), which marks the result OVERSIZE. The repo keeps 6 MiB.
+          sed -i 's/^BOARD_RECOVERYIMAGE_PARTITION_SIZE := .*/BOARD_RECOVERYIMAGE_PARTITION_SIZE := 67108864/' ~/twrp/device/mito/$DEVICE/BoardConfig.mk
+          grep -n RECOVERYIMAGE_PARTITION_SIZE ~/twrp/device/mito/$DEVICE/BoardConfig.mk
 
       - name: Build recoveryimage
         run: |
@@ -78,6 +83,9 @@ jobs:
           if grep -q OVERSIZE "$GITHUB_WORKSPACE/result"/size.txt; then mv "$GITHUB_WORKSPACE/result"/recovery_mtk.img "$GITHUB_WORKSPACE/result"/recovery_mtk_OVERSIZE_do_not_flash.img; fi
           cp "$OUT/recovery.img" "$GITHUB_WORKSPACE/result"/recovery_plain.img
           cp "$OUT"/ramdisk-recovery.img "$GITHUB_WORKSPACE/result"/ 2>/dev/null || true
+          ls -l "$OUT"/ramdisk-recovery.img | awk '{print "gzip ramdisk (no MTK header):", $5, "bytes"}' | tee -a "$GITHUB_WORKSPACE/result"/size.txt
+          { echo "uncompressed KiB per top-level entry of the recovery root:";
+            du -sk "$OUT"/recovery/root/* | sort -rn | head -12; } | tee -a "$GITHUB_WORKSPACE/result"/size.txt
           # what takes the space, so an oversize image can be trimmed on purpose
           find "$OUT/recovery/root" -type f -printf '%s %p\n' | sort -rn | head -40 > "$GITHUB_WORKSPACE/result"/biggest_files.txt
           # brotli: is it really in the build?
