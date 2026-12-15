@@ -1,0 +1,101 @@
+name: Build TWRP 9.0 (MITO T10)
+
+# Runs on push to the build-brotli branch, or by hand from the Actions tab
+# (the manual button only shows once this file is on the default branch).
+on:
+  workflow_dispatch:
+  push:
+    branches: [build-brotli]
+
+env:
+  MANIFEST: https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni.git
+  MANIFEST_BRANCH: twrp-9.0
+  DEVICE: MITOT10_twrp
+  LUNCH: twrp_MITOT10-eng
+  PART_LIMIT: "6291456"   # RECOVERY partition, 6 MiB
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tree
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git gnupg flex bison build-essential zip curl zlib1g-dev \
+            gcc-multilib g++-multilib libc6-dev-i386 libncurses5 libncurses-dev x11proto-core-dev \
+            libx11-dev lib32z1-dev libgl1-mesa-dev libxml2-utils xsltproc unzip fontconfig \
+            python2 openjdk-8-jdk-headless bc rsync lzop libssl-dev cpio
+          sudo ln -sf /usr/bin/python2 /usr/local/bin/python
+          sudo update-alternatives --set java /usr/lib/jvm/java-8-openjdk-amd64/jre/bin/java
+          sudo update-alternatives --set javac /usr/lib/jvm/java-8-openjdk-amd64/bin/javac
+          mkdir -p ~/bin
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o ~/bin/repo
+          chmod +x ~/bin/repo
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+          git config --global color.ui false
+
+      - name: Sync TWRP 9.0 sources
+        run: |
+          mkdir -p ~/twrp && cd ~/twrp
+          ~/bin/repo init --depth=1 -u "$MANIFEST" -b "$MANIFEST_BRANCH"
+          ~/bin/repo sync -c -j4 --force-sync --no-clone-bundle --no-tags --optimized-fetch
+          # brotli ships in the 9.0 manifest; fail early if it is not there
+          test -d external/brotli
+          df -h /
+
+      - name: Add device tree
+        run: |
+          mkdir -p ~/twrp/device/mito
+          rsync -a --exclude .git --exclude .github tree/ ~/twrp/device/mito/$DEVICE/
+          test -s ~/twrp/device/mito/$DEVICE/prebuilt/kernel
+
+      - name: Build recoveryimage
+        run: |
+          cd ~/twrp
+          export ALLOW_MISSING_DEPENDENCIES=true LC_ALL=C JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
+          set +eu
+          source build/envsetup.sh
+          lunch "$LUNCH" || exit 1
+          mka recoveryimage 2>&1 | tee ~/build.log
+          test "${PIPESTATUS[0]}" = 0
+
+      - name: Repack with MTK headers and check size
+        run: |
+          OUT=~/twrp/out/target/product/$DEVICE
+          mkdir -p "$GITHUB_WORKSPACE/result"
+          python3 tree/tools/mtk_repack.py "$OUT/recovery.img" "$GITHUB_WORKSPACE/result"/recovery_mtk.img --limit "$PART_LIMIT" | tee "$GITHUB_WORKSPACE/result"/size.txt
+          if grep -q OVERSIZE "$GITHUB_WORKSPACE/result"/size.txt; then mv "$GITHUB_WORKSPACE/result"/recovery_mtk.img "$GITHUB_WORKSPACE/result"/recovery_mtk_OVERSIZE_do_not_flash.img; fi
+          cp "$OUT/recovery.img" "$GITHUB_WORKSPACE/result"/recovery_plain.img
+          cp "$OUT"/ramdisk-recovery.img "$GITHUB_WORKSPACE/result"/ 2>/dev/null || true
+          # what takes the space, so an oversize image can be trimmed on purpose
+          find "$OUT/recovery/root" -type f -printf '%s %p\n' | sort -rn | head -40 > "$GITHUB_WORKSPACE/result"/biggest_files.txt
+          # brotli: is it really in the build?
+          { echo "files in the recovery root mentioning brotli:";
+            grep -rlai brotli "$OUT/recovery/root" || echo "(none)"; } | tee "$GITHUB_WORKSPACE/result"/brotli_check.txt
+          cp ~/build.log "$GITHUB_WORKSPACE/result"/
+
+      - name: Summary
+        if: always()
+        run: |
+          { echo "## MITO T10 TWRP 9.0 build"; echo '```'; cat "$GITHUB_WORKSPACE/result"/size.txt 2>/dev/null; cat "$GITHUB_WORKSPACE/result"/brotli_check.txt 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the log if the build failed
+        if: failure()
+        run: mkdir -p "$GITHUB_WORKSPACE/result" && cp ~/build.log "$GITHUB_WORKSPACE/result"/ 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: twrp-mito-t10
+          path: result/

@@ -41,8 +41,13 @@ BOARD_MKBOOTIMG_ARGS := --pagesize 2048 --base 0x10000000 \
 BOARD_KERNEL_PAGESIZE := 2048
 
 # The stock and TWRP images for this device carry a 512-byte MTK header in
-# front of both kernel and ramdisk. Reuse the same wrapper as the ROM tree.
-BOARD_CUSTOM_BOOTIMG_MK := device/mito/MITOT10_los16/mkbootimg.mk
+# front of both kernel and ramdisk. The prebuilt kernel already has its KERNEL
+# header; the ramdisk header (name RECOVERY) is added after the build by
+# tools/mtk_repack.py (run by the GitHub workflow), which is verified to
+# reproduce the working TWRP 3.1.1 image byte for byte outside the sha1 id.
+# The old BOARD_CUSTOM_BOOTIMG_MK pointed at device/mito/MITOT10_los16, which is
+# not part of the TWRP manifest, so the build would have stopped on a missing file.
+# The ramdisk must stay gzip: the stock 3.4.67 kernel cannot unpack xz/lzma/bzip2.
 
 # Recovery
 TARGET_RECOVERY_PIXEL_FORMAT := "RGBA_8888"
@@ -67,10 +72,22 @@ TW_DEFAULT_BRIGHTNESS := 80
 TW_DEFAULT_LANGUAGE := en
 TW_EXCLUDE_SUPERSU := true
 TW_USE_MODEL_HARDWARE_ID_FOR_DEVICE_ID := true
-TW_INCLUDE_CRYPTO := true
-TW_CRYPTO_FS_TYPE := "ext4"
-TW_CRYPTO_MNT_POINT := "/data"
-TW_CRYPTO_FS_OPTIONS := "nosuid,nodev,noatime,discard,noauto_da_alloc,data=ordered"
+# Size: kernel 3.4 MiB + ramdisk must fit 6 MiB, and TWRP 3.4 is larger than the
+# 3.1.1 that already uses 2.7 MiB of it. Following the README's own advice, crypto is
+# off and the optional features below are dropped. Turn crypto back on only if the
+# workflow reports free space.
+TW_INCLUDE_CRYPTO := false
+#TW_CRYPTO_FS_TYPE := "ext4"
+#TW_CRYPTO_MNT_POINT := "/data"
+#TW_CRYPTO_FS_OPTIONS := "nosuid,nodev,noatime,discard,noauto_da_alloc,data=ordered"
+TW_NO_EXFAT := true
+TW_NO_EXFAT_FUSE := true
+TW_EXCLUDE_ENCRYPTED_BACKUPS := true
+TW_EXCLUDE_TWRPAPP := true
+
+# Display: UNRESOLVED. The README says 1280x800 landscape, but the working prebuilt
+# TWRP 3.1.1 ships a 480x800 portrait theme (twres/ui.xml resolution 480x800).
+# Check the real framebuffer size on the device before trusting TW_THEME above.
 
 # Storage paths (from the working prebuilt TWRP for this device)
 TW_INTERNAL_STORAGE_PATH := "/data/media"
